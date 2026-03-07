@@ -10,6 +10,7 @@ It demonstrates how multiple specialized AI agents can collaborate on one task u
 - Sequential collaboration: one agent's output becomes the next agent's input.
 - A simple coordinator pattern: regular Python code orchestrates the workflow.
 - Interaction logging: every agent prompt/input/output is saved to a run log file.
+- Visual trace output: each run also creates a readable flow-style Markdown trace.
 
 ## 2. What a multi-agent system is
 
@@ -17,8 +18,8 @@ A multi-agent system is a setup where multiple agents (software entities with sp
 
 In this demo, each agent does one small part of the work:
 - Research Agent gathers key ideas.
-- Writer Agent turns ideas into a readable draft.
-- Editor Agent improves clarity and structure.
+- Writer Agent creates a draft, then revises it after feedback.
+- Editor Agent reviews the draft and gives feedback.
 - Coordinator controls the sequence and returns the final answer.
 
 ## 3. Agent roles in this project
@@ -34,11 +35,11 @@ In this demo, each agent does one small part of the work:
 
 - **Writer Agent**
   - System prompt: "You are a writer..."
-  - Output: short explanation based on research notes
+  - Output: first-pass draft, then revised explanation after feedback
 
 - **Editor Agent**
   - System prompt: "You are an editor..."
-  - Output: feedback + revised final explanation
+  - Output: feedback only (no rewrite)
 
 ## 4. Architecture diagram
 
@@ -52,7 +53,10 @@ Research Agent (bullet notes)
 Writer Agent (draft explanation)
     |
     v
-Editor Agent (feedback + revised answer)
+Editor Agent (feedback)
+    |
+    v
+Writer Agent (revised explanation)
     |
     v
 Coordinator (prints final output)
@@ -88,11 +92,18 @@ USER_QUESTION=Explain what a multi-agent system is.
 
 `USER_QUESTION` is optional. If omitted, the app uses:
 `Explain what a multi-agent system is.`
+When you run the app, it prompts you for a question. If you press Enter, it uses this default.
 
 ## 6. How to run the program
 
 ```bash
 python app.py
+```
+
+You will be prompted:
+
+```text
+Enter your question (press Enter for default: Explain what a multi-agent system is.):
 ```
 
 ## 7. Example output
@@ -121,18 +132,30 @@ EDITOR FEEDBACK (from Editor Agent)
 The explanation is clear, but adding a concrete workflow example improves understanding.
 
 ============================================================
+REVISED EXPLANATION (from Writer Agent)
+============================================================
+A multi-agent system is a way of solving problems by splitting work across specialized AI agents, where each agent has a focused role and contributes to a final result...
+
+============================================================
 FINAL ANSWER (from Coordinator)
 ============================================================
-A multi-agent system is a collaboration model where several AI agents with different roles work together on one problem...
+A multi-agent system is a way of solving problems by splitting work across specialized AI agents, where each agent has a focused role and contributes to a final result...
 
 ============================================================
 LOG FILE
 ============================================================
 /path/to/project/logs/run_20260307_143800.log
+
+============================================================
+TRACE FILE (visual)
+============================================================
+/path/to/project/logs/run_20260307_143800_trace.md
 ```
 
 ## Notes
 
 - This is intentionally simple for teaching purposes.
 - It does **not** use memory, tools, web search, vector databases, RAG, or LangGraph.
-- Logs are written to `logs/run_YYYYMMDD_HHMMSS.log` so you can inspect the full interaction history.
+- Detailed logs are written to `logs/run_YYYYMMDD_HHMMSS.log`.
+- A visual step-by-step trace is written to `logs/run_YYYYMMDD_HHMMSS_trace.md`.
+- Both outputs include explicit handoff messages between agents so you can follow what is passed at each step.

@@ -1,7 +1,7 @@
 """Simple educational multi-agent system using LangChain.
 
 Pipeline:
-User Question -> Research Agent -> Writer Agent -> Editor Agent -> Coordinator Output
+User Question -> Research Agent -> Writer Draft -> Editor Feedback -> Writer Revision -> Coordinator Output
 """
 
 from __future__ import annotations
@@ -55,27 +55,6 @@ class SimpleAgent:
         return AgentResult(content=output)
 
 
-def parse_editor_output(editor_text: str) -> tuple[str, str]:
-    """Extract feedback and revised answer from the editor output.
-
-    Expected format:
-    FEEDBACK: ...
-    REVISED_ANSWER: ...
-    """
-    feedback_label = "FEEDBACK:"
-    revised_label = "REVISED_ANSWER:"
-
-    if feedback_label in editor_text and revised_label in editor_text:
-        feedback_start = editor_text.find(feedback_label) + len(feedback_label)
-        revised_start = editor_text.find(revised_label)
-        feedback = editor_text[feedback_start:revised_start].strip()
-        revised = editor_text[revised_start + len(revised_label) :].strip()
-        return feedback, revised
-
-    # Fallback keeps the demo resilient if formatting is imperfect.
-    return "No separate feedback provided.", editor_text.strip()
-
-
 def print_section(title: str, content: str) -> None:
     """Print a clearly separated section for terminal readability."""
     print(f"\n{'=' * 60}")
@@ -109,6 +88,116 @@ def setup_logging() -> tuple[logging.Logger, Path]:
     logger.addHandler(console_handler)
 
     return logger, log_file
+
+
+def log_handoff(
+    logger: logging.Logger, from_agent: str, to_agent: str, message: str
+) -> None:
+    """Log the exact message being passed from one agent to the next."""
+    logger.info("HANDOFF: %s -> %s", from_agent, to_agent)
+    logger.info("HANDOFF MESSAGE:\n%s", message)
+
+
+def write_visual_trace(
+    log_file: Path,
+    user_question: str,
+    research_notes: str,
+    handoff_research_to_writer: str,
+    draft_explanation: str,
+    handoff_writer_to_editor: str,
+    editor_feedback: str,
+    handoff_editor_to_writer: str,
+    revised_explanation: str,
+    handoff_writer_to_coordinator: str,
+    final_answer: str,
+) -> Path:
+    """Write a human-friendly, visual trace of the run in Markdown format."""
+    trace_file = log_file.with_name(f"{log_file.stem}_trace.md")
+    trace_content = f"""# Multi-Agent Run Trace
+
+## Flow
+
+```text
+[User Question]
+      |
+      v
+[Research Agent]
+      |
+      v
+[Writer Agent]
+      |
+      v
+[Editor Agent]
+      |
+      v
+[Writer Agent (Revision)]
+      |
+      v
+[Coordinator Final Answer]
+```
+
+## 1) USER QUESTION
+
+```text
+{user_question}
+```
+
+## 2) RESEARCH NOTES (Research Agent)
+
+```text
+{research_notes}
+```
+
+## 3) HANDOFF: Research Agent -> Writer Agent
+
+```text
+{handoff_research_to_writer}
+```
+
+## 4) DRAFT EXPLANATION (Writer Agent)
+
+```text
+{draft_explanation}
+```
+
+## 5) HANDOFF: Writer Agent -> Editor Agent
+
+```text
+{handoff_writer_to_editor}
+```
+
+## 6) EDITOR FEEDBACK (Editor Agent)
+
+```text
+{editor_feedback}
+```
+
+## 7) HANDOFF: Editor Agent -> Writer Agent
+
+```text
+{handoff_editor_to_writer}
+```
+
+## 8) REVISED EXPLANATION (Writer Agent)
+
+```text
+{revised_explanation}
+```
+
+## 9) HANDOFF: Writer Agent -> Coordinator
+
+```text
+{handoff_writer_to_coordinator}
+```
+
+## 10) FINAL ANSWER (Coordinator)
+
+```text
+{final_answer}
+```
+"""
+    trace_file.write_text(trace_content, encoding="utf-8")
+    return trace_file
 
 
 def main() -> None:
@@ -152,17 +241,21 @@ def main() -> None:
         name="Editor Agent",
         llm=llm,
         system_prompt=(
-            "You are an editor. Improve clarity, organization, and readability. "
-            "Return exactly in this format:\n"
-            "FEEDBACK: <brief feedback>\n"
-            "REVISED_ANSWER: <improved final explanation>"
+            "You are an editor. Review the draft and give concise, actionable feedback. "
+            "Do not rewrite the full answer. Return feedback only."
         ),
         logger=logger,
     )
 
-    # Allow overriding the demo question via environment variable.
-    user_question = os.getenv(
+    # Prompt for a question at runtime. If left blank, use env/default fallback.
+    default_question = os.getenv(
         "USER_QUESTION", "Explain what a multi-agent system is."
+    )
+    user_question = (
+        input(
+            f"Enter your question (press Enter for default: {default_question}): "
+        ).strip()
+        or default_question
     )
     logger.info("User question: %s", user_question)
 
@@ -175,28 +268,63 @@ def main() -> None:
         f"User question:\n{user_question}\n\n"
         f"Research notes:\n{research_notes.content}"
     )
+    log_handoff(logger, "Research Agent", "Writer Agent", writer_input)
     logger.info("Step 2: Running Writer Agent")
     draft_explanation = writer_agent.run(writer_input)
 
-    # Step 3: Editor Agent reviews and improves the draft.
+    # Step 3: Editor Agent reviews the draft and gives feedback.
     editor_input = (
         f"User question:\n{user_question}\n\n"
         f"Draft explanation:\n{draft_explanation.content}"
     )
+    log_handoff(logger, "Writer Agent", "Editor Agent", editor_input)
     logger.info("Step 3: Running Editor Agent")
     editor_output = editor_agent.run(editor_input)
+    editor_feedback = editor_output.content
 
-    editor_feedback, final_answer = parse_editor_output(editor_output.content)
-    logger.info("Parsed editor feedback and revised answer.")
+    # Step 4: Writer Agent revises the draft using editor feedback.
+    writer_revision_input = (
+        f"User question:\n{user_question}\n\n"
+        f"Original draft:\n{draft_explanation.content}\n\n"
+        f"Editor feedback:\n{editor_feedback}\n\n"
+        "Please revise the draft based on the feedback and return only the improved explanation."
+    )
+    log_handoff(logger, "Editor Agent", "Writer Agent", writer_revision_input)
+    logger.info("Step 4: Running Writer Agent (revision pass)")
+    revised_explanation = writer_agent.run(writer_revision_input)
+
+    final_answer = revised_explanation.content
+    coordinator_input = (
+        f"Editor feedback:\n{editor_feedback}\n\n"
+        f"Revised writer explanation:\n{final_answer}"
+    )
+    log_handoff(logger, "Writer Agent", "Coordinator", coordinator_input)
+    logger.info("Applied editor feedback through writer revision pass.")
     logger.info("Final answer:\n%s", final_answer)
+    trace_file = write_visual_trace(
+        log_file=log_file,
+        user_question=user_question,
+        research_notes=research_notes.content,
+        handoff_research_to_writer=writer_input,
+        draft_explanation=draft_explanation.content,
+        handoff_writer_to_editor=editor_input,
+        editor_feedback=editor_feedback,
+        handoff_editor_to_writer=writer_revision_input,
+        revised_explanation=revised_explanation.content,
+        handoff_writer_to_coordinator=coordinator_input,
+        final_answer=final_answer,
+    )
+    logger.info("Wrote visual trace file: %s", trace_file.resolve())
 
-    # Step 4: Coordinator returns final output to the user.
+    # Step 5: Coordinator returns final output to the user.
     print_section("USER QUESTION", user_question)
     print_section("RESEARCH NOTES (from Research Agent)", research_notes.content)
     print_section("DRAFT EXPLANATION (from Writer Agent)", draft_explanation.content)
     print_section("EDITOR FEEDBACK (from Editor Agent)", editor_feedback)
+    print_section("REVISED EXPLANATION (from Writer Agent)", revised_explanation.content)
     print_section("FINAL ANSWER (from Coordinator)", final_answer)
     print_section("LOG FILE", str(log_file.resolve()))
+    print_section("TRACE FILE (visual)", str(trace_file.resolve()))
     logger.info("Run complete. Log file: %s", log_file.resolve())
 
 
